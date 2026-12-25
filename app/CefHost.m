@@ -20,7 +20,7 @@
 
 #define EX __attribute__((visibility("default")))
 void probe_log(const char *fmt, ...);
-static int page_wide = 1280, page_tall = 800;  // at least the Deck's screen, in the shape of this one up to 16:9, which most games have too
+static int page_wide = 1280, page_tall = 800;  // at least the Deck's screen, in the shape of this one
 
 @interface CefScreen : UIView
 @end
@@ -664,7 +664,10 @@ void cef_host_show(UIView *in, NSString *steam) {
     CGSize s = UIScreen.mainScreen.bounds.size;
     UIEdgeInsets edge = in.window.safeAreaInsets;
     CGFloat shape = (MAX(s.width, s.height) - 2 * MAX(MAX(edge.top, edge.bottom), MAX(edge.left, edge.right))) / MIN(s.width, s.height);
-    if (shape > 1.6) page_wide = (int)(800 * MIN(shape, 16 / 9.)) & ~1; else page_tall = (int)(1280 / shape) & ~1;
+    // The whole screen, or without the parts beside the camera and no wider than 16:9
+    if ([NSUserDefaults.standardUserDefaults boolForKey:@"fillScreen"]) shape = MAX(s.width, s.height) / MIN(s.width, s.height);
+    else shape = MIN(shape, 16 / 9.);
+    if (shape > 1.6) page_wide = (int)(800 * shape) & ~1; else page_tall = (int)(1280 / shape) & ~1;
     probe_log("Steam's screen: %dx%d", page_wide, page_tall);
     screen = [[CefScreen alloc] initWithFrame:CGRectMake(0, 0, page_wide, page_tall)];
     screen.clipsToBounds = YES;

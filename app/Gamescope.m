@@ -9,13 +9,14 @@ extern void *windows_function(const char *name);
 
 static NSDictionary *wants;
 static int width = 1280, height = 720, hz = 60;
+static int game_wide = 1280, game_high = 720;  // of a game that the player has chosen no size for
 static int composition = 3;
 static bool game;
 
 // The display and what was chosen before, for Steam's page, which says here what to keep
 static NSString *const KEPT = @"gamescope";
 NSString *gamescope_screen(void) {
-    return [NSString stringWithFormat:@"{wide:%d,high:%d,hz:%d,kept:%@}", width, height, hz, [NSUserDefaults.standardUserDefaults stringForKey:KEPT] ?: @"{}"];
+    return [NSString stringWithFormat:@"{wide:%d,high:%d,gameWide:%d,gameHigh:%d,hz:%d,kept:%@}", width, height, game_wide, game_high, hz, [NSUserDefaults.standardUserDefaults stringForKey:KEPT] ?: @"{}"];
 }
 void gamescope_keep(NSData *json) {
     if (![[NSJSONSerialization JSONObjectWithData:json options:0 error:nil] isKindOfClass:NSDictionary.class]) return;
@@ -85,10 +86,11 @@ void gamescope_wants(NSData *json) {
 }
 // Main thread: what is on the screen (Controls.m)
 void gamescope_compose(bool runs, int state) { game = runs; composition = state; apply(); }
-// The size of a game's screen, if the player has chosen one
+// The size of a game's screen: the one the player has chosen, or 720p in the shape of the display
 bool gamescope_size(const char *app, int *w, int *h) {
     NSString *s = app ? wants[@"sizes"][@(app)] : nil;
-    return s && sscanf(s.UTF8String, "%dx%d", w, h) == 2;
+    if (!s || sscanf(s.UTF8String, "%dx%d", w, h) != 2) { *w = game_wide; *h = game_high; }
+    return true;
 }
 // Main thread, before Steam's page is there. The meter has a window of its own, over the game and under Steam's menus (cef_host_compose), as in gamescope.
 void gamescope_start(UIWindow *controls) {
@@ -96,6 +98,10 @@ void gamescope_start(UIWindow *controls) {
     UIScreen *s = UIScreen.mainScreen;
     CGFloat a = s.nativeBounds.size.width, b = s.nativeBounds.size.height;
     width = MAX(a, b); height = MIN(a, b); hz = (int)s.maximumFramesPerSecond;
+    if ([NSUserDefaults.standardUserDefaults boolForKey:@"fillScreen"]) {  // 720 lines on a phone; on an iPad 1280 columns, and more lines
+        double shape = (double)width / height;
+        if (shape > 16 / 9.) game_wide = (int)(720 * shape) & ~3; else game_high = (int)(1280 / shape) & ~3;
+    }
     window = controls.windowScene ? [[UIWindow alloc] initWithWindowScene:controls.windowScene] : [[UIWindow alloc] initWithFrame:controls.bounds];
     window.windowLevel = UIWindowLevelNormal + 1.25;
     window.userInteractionEnabled = NO;

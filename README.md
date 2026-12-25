@@ -38,6 +38,15 @@ is in your Steam library at the next start, and "Remove" deletes it again.
 
 Use a controller, or the on-screen one: tap the controller button in the corner to show or hide it, and hold it for its settings. Steam sees the
 on-screen one as a Steam Deck's controls and a real one as what it is, up to four together. A real controller is player 1 before the on-screen one.
+
+The first DualSense or DualShock 4 is a Steam Deck's controls to Steam too, so that its touchpad is Steam's two trackpads: a finger that comes down on the
+left half is on the left one, on the right half on the right one, and pressing the touchpad clicks the one under the finger. Gyro and rumble work through it,
+and the PS button with ✕ is "...". Steam then shows a Deck's button names. To have it as a PlayStation controller again, turn off "Its touchpad is Steam's
+two trackpads" in the controller button's settings and connect it again.
+
+Steam and games have the shape of the whole screen. Games start with 720 lines (1560x720 on most iPhones) unless you choose a resolution in their properties;
+one that knows only 16:9 has bars at its sides. "Fill the whole screen" in the same settings, off, leaves the parts beside the camera free, from the next start.
+
 In a game, STEAM and "..." open Steam's menus over it, as on a Steam Deck: resume or quit from there.
 
 Steam Input works as on a Steam Deck too: every game has its layout, which you can change in Steam, and a game made for a mouse and keyboard gets them from

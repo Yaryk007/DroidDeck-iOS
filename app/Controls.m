@@ -5,7 +5,7 @@
 #import <GameController/GameController.h>
 #import <UIKit/UIKit.h>
 #include <pthread.h>
-#include "../wine/Pads.h"
+#include "Touchpad.h"
 
 #define EX __attribute__((visibility("default")))
 #define SAVED NSUserDefaults.standardUserDefaults
@@ -14,6 +14,8 @@
 
 static Pad on_screen, together;  // as it is, and as its readers know it
 static Pad real;                 // a real controller, for a game that Steam makes no controller for
+static Pad deck_pad;             // the real controller that is the Steam Deck's own, together with the controls on the screen
+static GCController *deck;       // that one: the first with a touchpad, which has the Deck's two trackpads in it
 static unsigned changes = 1;
 static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t changed = PTHREAD_COND_INITIALIZER;
@@ -50,9 +52,18 @@ static void transfer_input(bool game) {
 }
 
 static int16_t larger(int16_t a, int16_t b) { return abs(a) > abs(b) ? a : b; }
+static Pad both(Pad a, Pad b) {
+    a.low |= b.low; a.high |= b.high;
+    a.lx = larger(a.lx, b.lx); a.ly = larger(a.ly, b.ly); a.rx = larger(a.rx, b.rx); a.ry = larger(a.ry, b.ry);
+    a.lt = MAX(a.lt, b.lt); a.rt = MAX(a.rt, b.rt);
+    if (b.low & PAD_LEFT_TOUCH) { a.left_x = b.left_x; a.left_y = b.left_y; }
+    if (b.low & PAD_RIGHT_TOUCH) { a.right_x = b.right_x; a.right_y = b.right_y; }
+    return a;
+}
 static void publish(void) {
     pthread_mutex_lock(&lock);
-    if (memcmp(&on_screen, &together, sizeof together)) { together = on_screen; release_neutral(together); changes++; pthread_cond_broadcast(&changed); }
+    Pad now = both(on_screen, deck_pad);
+    if (memcmp(&now, &together, sizeof together)) { together = now; release_neutral(together); changes++; pthread_cond_broadcast(&changed); }
     pthread_mutex_unlock(&lock);
 }
 static unsigned read_for(Pad *now, bool direct) {
@@ -100,10 +111,46 @@ EX unsigned pad_wait(unsigned seen, int ms) {
     return n;
 }
 
-// Real controllers. Steam has them from SDL (sdl/build.sh), each as what it is.
+// Real controllers. Steam has them from SDL (sdl/build.sh), each as what it is, except the first one with a touchpad (a DualSense or DualShock 4). That one
+// is the Steam Deck's own controller, whose left and right trackpads are the halves of the touchpad (Touchpad.h).
+
+static GCController *the_deck(void) {
+    pthread_mutex_lock(&lock);
+    GCController *c = deck;
+    pthread_mutex_unlock(&lock);
+    return c;
+}
+// Any thread. SDL and follow() both ask when a controller comes, in no certain order, and the first question decides.
+EX bool pad_is_deck(GCController *c) {
+    GCPhysicalInputProfile *has = c.physicalInputProfile;
+    bool fits = c.extendedGamepad && has.dpads[GCInputDualShockTouchpadOne] && [SAVED boolForKey:@"controlsTouchpads"];
+    pthread_mutex_lock(&lock);
+    if (!deck && fits) deck = c;
+    bool is = deck == c;
+    pthread_mutex_unlock(&lock);
+    return is;
+}
+EX bool pad_deck_is_real(void) { return the_deck() != nil; }
+static int16_t whole(double v) { return (int16_t)lround(MIN(MAX(v, -32767), 32767)); }
+// Any thread: how that controller is moved, as the Deck's reports have it: 16384 for one g, then 32768 for 2000 degrees a second; x, y and z of each.
+EX bool pad_motion(int16_t to[6]) {
+    GCMotion *m = the_deck().motion;
+    if (!m || !m.sensorsActive || !m.hasRotationRate || !m.hasGravityAndUserAcceleration) return false;
+    GCAcceleration a = m.acceleration;
+    GCRotationRate r = m.rotationRate;
+    const double g = 16384, turn = 180 / M_PI / 2000 * 32768;
+    to[0] = whole(-a.x * g); to[1] = whole(a.z * g); to[2] = whole(-a.y * g);
+    to[3] = whole(r.x * turn); to[4] = whole(r.y * turn); to[5] = whole(r.z * turn);
+    return true;
+}
+static void order_players(void) {
+    void (*order)(void) = dlsym(RTLD_DEFAULT, "steam_input_order");
+    if (order) order();
+}
 
 static int16_t axis(float v) { return (int16_t)lroundf(MIN(MAX(v, -1), 1) * 32767); }
-static void read_real(GCExtendedGamepad *g) {
+static void read_real(GCController *c) {
+    GCExtendedGamepad *g = c.extendedGamepad;
     Pad p = {0};
     struct { GCControllerButtonInput *b; uint32_t bit; } all[] = {
         {g.buttonA, PAD_A}, {g.buttonB, PAD_B}, {g.buttonX, PAD_X}, {g.buttonY, PAD_Y}, {g.leftShoulder, PAD_L1}, {g.rightShoulder, PAD_R1},
@@ -113,6 +160,22 @@ static void read_real(GCExtendedGamepad *g) {
     p.lt = axis(g.leftTrigger.value); p.rt = axis(g.rightTrigger.value);
     p.lx = axis(g.leftThumbstick.xAxis.value); p.ly = axis(g.leftThumbstick.yAxis.value);
     p.rx = axis(g.rightThumbstick.xAxis.value); p.ry = axis(g.rightThumbstick.yAxis.value);
+    if (c == the_deck()) {
+        static Touchpad touchpad;
+        static bool was_a, quick;
+        GCPhysicalInputProfile *has = c.physicalInputProfile;
+        GCControllerDirectionPad *one = has.dpads[GCInputDualShockTouchpadOne], *two = has.dpads[GCInputDualShockTouchpadTwo];
+        float at[2][2] = {{one.xAxis.value, one.yAxis.value}, {two.xAxis.value, two.yAxis.value}};
+        touchpad_split(&touchpad, (const float (*)[2])at, has.buttons[GCInputDualShockTouchpadButton].isPressed, &p);
+        // It has no "..." button. As with other controllers in Steam, that is A with the Steam button held.
+        bool a = p.low & PAD_A;
+        quick = a && (quick || (!was_a && p.low & PAD_STEAM));
+        was_a = a;
+        if (quick) { p.low &= ~PAD_A; p.high |= PAD_HIGH_QUICK; }
+        deck_pad = p;
+        publish();
+        return;
+    }
     pthread_mutex_lock(&lock);
     real = p;
     pthread_mutex_unlock(&lock);
@@ -123,7 +186,14 @@ static void follow(GCController *c) {
     g.buttonHome.preferredSystemGestureState = GCSystemGestureStateDisabled;
     g.buttonMenu.preferredSystemGestureState = GCSystemGestureStateDisabled;
     g.buttonOptions.preferredSystemGestureState = GCSystemGestureStateDisabled;
-    g.valueChangedHandler = ^(GCExtendedGamepad *now, GCControllerElement *e) { read_real(now); };
+    __weak GCController *weak = c;
+    g.valueChangedHandler = ^(GCExtendedGamepad *now, GCControllerElement *e) { GCController *is = weak; if (is) read_real(is); };
+    if (!pad_is_deck(c)) return;
+    for (NSString *n in @[GCInputDualShockTouchpadOne, GCInputDualShockTouchpadTwo])
+        c.physicalInputProfile.dpads[n].valueChangedHandler = ^(GCControllerDirectionPad *d, float x, float y) { GCController *is = weak; if (is) read_real(is); };
+    if (c.motion.sensorsRequireManualActivation) c.motion.sensorsActive = YES;
+    read_real(c);
+    order_players();
 }
 static bool has_real(void) {
     for (GCController *c in GCController.controllers) if (c.extendedGamepad) return true;
@@ -134,7 +204,7 @@ static UIImpactFeedbackGenerator *tap;
 @end
 @implementation Shaker
 @end
-// Goes on until it is told otherwise: in the controller of the player in this place, or in the phone when that is the controls on the screen.
+// Goes on until it is told otherwise: in the controller of the player in this place. For the Deck's own that is the real one, or else the phone.
 EX void pad_rumble(int number, uint16_t strong, uint16_t weak) {
     static int (*who)(int);
     if (!who) who = (int (*)(int))dlsym(RTLD_DEFAULT, "steam_input_number");
@@ -145,6 +215,7 @@ EX void pad_rumble(int number, uint16_t strong, uint16_t weak) {
         if (!all) all = [NSMapTable weakToStrongObjectsMapTable];
         id is = SAVED;  // stands for the phone
         for (GCController *c in GCController.controllers) if (c.extendedGamepad && of >= 0 && c.playerIndex == of) is = c;
+        if (of < 0) is = the_deck() ?: is;
         id __strong *was = &last[number + 1];
         bool still = !strong && !weak;
         if (*was && (still || *was != is)) { Shaker *s = [all objectForKey:*was]; if (s->on) [s->player stopAtTime:0 error:nil]; s->on = false; *was = nil; }
@@ -242,6 +313,8 @@ static bool shown(void) { return !keyboard && [SAVED boolForKey:place()]; }
         [UIMenu menuWithTitle:@"Size" children:@[choice(@"Small", @"controlsSize", .85), choice(@"Medium", @"controlsSize", 1), choice(@"Large", @"controlsSize", 1.15)]],
         [UIMenu menuWithTitle:@"Visibility" children:@[choice(@"Faint", @"controlsAlpha", .35), choice(@"Medium", @"controlsAlpha", .6), choice(@"Strong", @"controlsAlpha", .9)]],
         option(@"Right trackpad instead of stick", @"controlsTrackpad"), option(@"Back buttons", @"controlsBack"), option(@"Vibrate when touched", @"controlsTap"), option(@"Rumble", @"controlsRumble"),
+        [UIMenu menuWithTitle:@"When a controller connects" image:nil identifier:nil options:UIMenuOptionsDisplayInline children:@[option(@"Its touchpad is Steam's two trackpads", @"controlsTouchpads")]],
+        [UIMenu menuWithTitle:@"When the app opens" image:nil identifier:nil options:UIMenuOptionsDisplayInline children:@[option(@"Fill the whole screen", @"fillScreen")]],
         [UIMenu menuWithTitle:@"" image:nil identifier:nil options:UIMenuOptionsDisplayInline children:@[option(@"Start Steam when the app opens", @"startAtOnce")]]]];
 }
 - (Control *)add:(Kind)kind title:(NSString *)title low:(uint32_t)low high:(uint32_t)high at:(CGPoint)at size:(CGSize)size {
@@ -459,7 +532,10 @@ void controls_start(UIWindow *over) {
     [NSNotificationCenter.defaultCenter addObserverForName:GCControllerDidDisconnectNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *n) {
         pthread_mutex_lock(&lock);
         real = (Pad){0};
+        bool was_deck = deck && deck == n.object;
+        if (was_deck) deck = nil;
         pthread_mutex_unlock(&lock);
+        if (was_deck) { deck_pad = (Pad){0}; publish(); order_players(); }
         if (!has_real()) [SAVED setBool:YES forKey:@"controlsInGames"];
         [view rebuild];
     }];

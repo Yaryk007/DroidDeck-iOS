@@ -99,13 +99,13 @@
     },
   };
 
-  // The display. Games start at 720p unless the player chooses another size for them, as they do at the size of a Deck's screen there.
+  // The display. Games start at 720p, in the shape of the display, unless the player chooses another size for them, as they do at the size of a Deck's screen there.
   const size = (w, h) => put(2, h, put(1, w, []));
   const display = () => {
     const mode = put(4, SCREEN.hz, put(3, SCREEN.high, put(2, SCREEN.wide, put(1, 1, [])))), d = [];
     put(1, 1, d); put(2, "iPhone", d); put(3, "iPhone", d); put(4, 1, d); put(5, 1, d); put(6, 1, d); put(10, 1, d); put(11, mode, d); put(13, SCREEN.hz, d);
     // Steam believes a display to be the device's own only from a compositor that can switch modes. There is one mode here.
-    return bytes(put(5, size(1280, 720), put(4, size(SCREEN.wide, SCREEN.high), put(2, 1, put(1, d, [])))));
+    return bytes(put(5, size(SCREEN.gameWide, SCREEN.gameHigh), put(4, size(SCREEN.wide, SCREEN.high), put(2, 1, put(1, d, [])))));
   };
   const ok = () => Promise.resolve({ result: 1 });
   system.DisplayManager ??= {

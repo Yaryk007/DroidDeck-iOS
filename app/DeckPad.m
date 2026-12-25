@@ -4,6 +4,7 @@
 #include "../wine/Pads.h"
 
 #define EX __attribute__((visibility("default")))
+extern bool pad_motion(int16_t to[6]);  // Controls.m
 enum { REPORT = 64, ATTRIBUTES = 0x83, TEXT = 0xAE, CHIP = 0xBA, RUMBLE = 0xEB };
 static const char SERIAL[] = "DROIDDECK0001";
 
@@ -40,27 +41,31 @@ EX int SDL_hid_get_serial_number_string(Device *d, wchar_t *to, size_t n) { retu
 
 static void put16(uint8_t *p, int v) { p[0] = v; p[1] = v >> 8; }
 static void put32(uint8_t *p, uint32_t v) { put16(p, v); put16(p + 2, v >> 16); }
-static void report(uint8_t *r, uint32_t packet, const Pad *p) {
+static void report(uint8_t *r, uint32_t packet, const Pad *p, const int16_t *motion) {
     memset(r, 0, REPORT);
     r[0] = 1; r[2] = 9; r[3] = REPORT;
     put32(r + 4, packet); put32(r + 8, p->low); put32(r + 12, p->high);
     put16(r + 16, p->left_x); put16(r + 18, p->left_y); put16(r + 20, p->right_x); put16(r + 22, p->right_y);
-    put16(r + 28, 16384);  // lying still: one g downwards
+    if (motion) for (int i = 0; i < 6; i++) put16(r + 24 + 2 * i, motion[i]);
+    else put16(r + 28, 16384);  // lying still: one g downwards
     put16(r + 44, p->lt); put16(r + 46, p->rt);
     put16(r + 48, p->lx); put16(r + 50, p->ly); put16(r + 52, p->rx); put16(r + 54, p->ry);
 }
-// A Deck reports all the time. Here that is 125 times a second while something is held or moving and 4 times when nothing happens.
+// A Deck reports all the time. Here that is 125 times a second while something is held or moving, or a real controller tells how it is turned,
+// and 4 times when nothing happens.
 EX int SDL_hid_read_timeout(Device *d, uint8_t *to, size_t n, int ms) {
     Pad now;
     double end = CFAbsoluteTimeGetCurrent() + (ms < 0 ? 1e9 : ms / 1000.);
     for (;;) {
         unsigned change = pad_read_steam(&now);
         static const Pad still;
-        double at = CFAbsoluteTimeGetCurrent(), due = d->sent + (memcmp(&now, &still, sizeof now) ? .008 : .25);
+        int16_t motion[6];
+        bool moves = pad_motion(motion);
+        double at = CFAbsoluteTimeGetCurrent(), due = d->sent + (moves || memcmp(&now, &still, sizeof now) ? .008 : .25);
         if (change != d->seen || at >= due) {
             uint8_t r[REPORT];
             d->seen = change; d->sent = at;
-            report(r, ++d->packet, &now);
+            report(r, ++d->packet, &now, moves ? motion : NULL);
             n = MIN(n, sizeof r);
             memcpy(to, r, n);
             return (int)n;

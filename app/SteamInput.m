@@ -10,6 +10,7 @@
 extern void probe_log(const char *format, ...) __attribute__((weak_import));
 extern bool controls_to_game(void);                                          // Controls.m
 extern void controls_swap(int place, int other);                             // Controls.m
+extern bool pad_deck_is_real(void);                                          // Controls.m
 extern void cef_host_type(int vk, const char *name, const char *text);       // CefHost.m
 extern void *windows_function(const char *name);                             // Games.m
 #define GAME(name) ((typeof(name) *)windows_function(#name))                 // wine/GameWindow.m
@@ -81,6 +82,7 @@ static int at_place(int slot) {
 // Many games listen to the first player only, and Steam keeps that place for a Deck's own controls until it is told otherwise in its menu. Those on the
 // screen go away for a real controller, so the first of the real ones takes their place, and they get it back when it leaves. That is seen to when one comes
 // or goes and when a game starts, as Steam forgets the order after each game. In between, the order that somebody chooses in the menu stays.
+// A real controller that is the Deck's own (Controls.m) is the first player itself.
 EX void steam_input_order(void) {
     static int asked;
     int now = ++asked;
@@ -95,6 +97,7 @@ EX void steam_input_order(void) {
             else first = MIN(first, place[i]);
         }
         os_unfair_lock_unlock(&lock);
+        if (pad_deck_is_real()) first = PADS;
         if (first == PADS ? deck > 0 : deck >= 0 && deck < first) controls_swap(deck, first == PADS ? 0 : first);
     });
 }

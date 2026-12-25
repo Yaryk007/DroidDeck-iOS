@@ -12,6 +12,7 @@ sdl() {
            $S/src/{joystick/apple,sensor/coremotion,misc/ios,locale/macos,power/uikit,filesystem/cocoa}/*.m; do
     [ -f $f ] || continue
     [ $f = $S/src/joystick/SDL_joystick.c ] && f=app/sdl/joystick.c
+    [ $f = $S/src/joystick/apple/SDL_mfijoystick.m ] && f=app/sdl/mfi.m
     o=build/sdl/$(echo ${f#$S/src/} | tr / _).o; SDL+=($o)
     [ $o -nt $f ] && [ $o -nt app/sdl/build.sh ] && continue
     { "${CC[@]}" "${flags[@]}" -c $f -o $o || rm -f $o; } & jobs+=($!)
